@@ -717,9 +717,15 @@
           </div>
           <p class="text-sm mb-3" style="color:var(--ink-2)">Cliente: <strong>${esc(c.name)}</strong> · Saldo em aberto: <strong style="color:var(--critical)">${fmtMoney(bal)}</strong></p>
           <form onsubmit="window.EM.saveFiadoPayment(event, '${c.id}')" class="space-y-3">
-            <div>
-              <label class="lbl">Valor recebido (R$) — total ou parcial *</label>
-              <input class="input" name="amount" type="number" step="0.01" min="0.01" max="${bal}" required value="${bal.toFixed(2)}">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="lbl">Valor recebido (R$) *</label>
+                <input class="input" name="amount" type="number" step="0.01" min="0.01" max="${bal}" required value="${bal.toFixed(2)}">
+              </div>
+              <div>
+                <label class="lbl">Data do pagamento *</label>
+                <input class="input" name="payDate" type="date" required value="${todayISO()}">
+              </div>
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
@@ -757,6 +763,10 @@
     const f = new FormData(e.target);
     const amount = round2(f.get("amount"));
     if (amount <= 0) return;
+    const rawDate = f.get("payDate") || todayISO();
+    const nowTime = new Date().toTimeString().slice(0, 8);
+    const payDateISO = new Date(rawDate + "T" + nowTime).toISOString();
+
     db.fiadoPayments.unshift({
       id: uid(),
       clientId,
@@ -764,7 +774,7 @@
       method: f.get("method"),
       kind: f.get("kind") || "A ver",
       note: (f.get("note") || "").trim(),
-      date: new Date().toISOString()
+      date: payDateISO
     });
     saveDB();
     toast("Pagamento registrado!");
@@ -879,7 +889,11 @@
                 ${db.products.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" })).map(p => `<option value="${p.id}" data-price="${p.price}" data-stock="${p.stock}">${esc(p.name)} (${fmtMoney(p.price)} · est: ${p.stock})</option>`).join("")}
               </select>
             </div>
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-3 gap-3">
+              <div>
+                <label class="lbl">Data da compra *</label>
+                <input class="input" name="saleDate" type="date" required value="${todayISO()}">
+              </div>
               <div>
                 <label class="lbl">Quantidade *</label>
                 <input class="input" name="qty" id="saleQtyInp" type="number" min="1" value="1" required oninput="window.EM.updateSalePreview()">
@@ -1002,6 +1016,10 @@
     const entryAmount = payment === "Fiado" ? Math.max(0, round2(f.get("entryAmount"))) : 0;
     const entryMethod = f.get("entryMethod") || "PIX";
 
+    const rawDate = f.get("saleDate") || todayISO();
+    const nowTime = new Date().toTimeString().slice(0, 8);
+    const saleDateISO = new Date(rawDate + "T" + nowTime).toISOString();
+
     if (payment === "Fiado" && !clientId) {
       alert("Para venda no Fiado, selecione o cliente.");
       return;
@@ -1016,7 +1034,7 @@
 
     db.sales.unshift({
       id: saleId,
-      date: new Date().toISOString(),
+      date: saleDateISO,
       productId: prod.id,
       productName: prod.name,
       category: prod.category,
@@ -1040,7 +1058,7 @@
         method: entryMethod,
         kind: "Entrada",
         note: "Entrada na compra: " + qty + "x " + prod.name,
-        date: new Date().toISOString()
+        date: saleDateISO
       });
     }
 
