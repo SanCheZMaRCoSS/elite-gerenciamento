@@ -1028,6 +1028,7 @@
               <label class="lbl">Produto *</label>
               <input type="text" class="input mb-2" id="saleProdSearch" placeholder="Digite o nome do produto para filtrar..." autocomplete="off" oninput="window.EM.filterSaleProducts(this.value)">
               <select class="input" name="productId" id="saleProdSel" onchange="window.EM.updateSalePreview()">
+                <option value="__PREV_BAL__" data-price="0" data-stock="0">— Apenas Restante de Conta (Débito Anterior) —</option>
                 ${db.products.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" })).map(p => `<option value="${p.id}" data-price="${p.price}" data-stock="${p.stock}">${esc(p.name)} (${fmtMoney(p.price)} · est: ${p.stock})</option>`).join("")}
               </select>
             </div>
@@ -1117,10 +1118,11 @@
     const q = (query || "").toLowerCase().trim();
     const sorted = db.products.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" }));
     const filtered = q ? sorted.filter(p => (p.name || "").toLowerCase().includes(q) || (p.category || "").toLowerCase().includes(q)) : sorted;
+    const prevOpt = `<option value="__PREV_BAL__" data-price="0" data-stock="0">— Apenas Restante de Conta (Débito Anterior) —</option>`;
     if (filtered.length === 0) {
-      sel.innerHTML = `<option value="" data-price="0" data-stock="0">Nenhum produto encontrado</option>`;
+      sel.innerHTML = prevOpt + `<option value="" data-price="0" data-stock="0">Nenhum produto encontrado</option>`;
     } else {
-      sel.innerHTML = filtered.map(p => `<option value="${p.id}" data-price="${p.price}" data-stock="${p.stock}">${esc(p.name)} (${fmtMoney(p.price)} · est: ${p.stock})</option>`).join("");
+      sel.innerHTML = prevOpt + filtered.map(p => `<option value="${p.id}" data-price="${p.price}" data-stock="${p.stock}">${esc(p.name)} (${fmtMoney(p.price)} · est: ${p.stock})</option>`).join("");
     }
     updateSalePreview();
   }
@@ -1159,11 +1161,16 @@
     e.preventDefault();
     const f = new FormData(e.target);
     const productId = f.get("productId");
-    const prod = db.products.find(p => p.id === productId);
-    if (!prod) return;
-    const qty = Math.max(1, parseInt(f.get("qty"), 10) || 1);
+    const isPrevOnly = productId === "__PREV_BAL__";
+    const prod = isPrevOnly ? null : db.products.find(p => p.id === productId);
+    if (!isPrevOnly && !prod) return;
+    const qty = isPrevOnly ? 1 : Math.max(1, parseInt(f.get("qty"), 10) || 1);
     const discount = round2(f.get("discount"));
     const previousBalance = Math.max(0, round2(f.get("previousBalance")));
+    if (isPrevOnly && previousBalance <= 0) {
+      alert("Informe um valor maior que zero em 'Restante anterior (R$)'.");
+      return;
+    }
     const notes = (f.get("notes") || "").trim();
     const payment = f.get("payment");
     const clientId = f.get("clientId") || "";
@@ -1179,22 +1186,26 @@
       alert("Para venda no Fiado, selecione o cliente.");
       return;
     }
-    if (qty > prod.stock) {
+    if (!isPrevOnly && qty > prod.stock) {
       if (!confirm("Estoque atual (" + prod.stock + ") é menor que a quantidade (" + qty + "). Registrar mesmo assim?")) return;
     }
 
-    const total = Math.max(0, round2(previousBalance + prod.price * qty - discount));
-    const profit = round2(total - prod.cost * qty);
+    const unitPrice = isPrevOnly ? 0 : prod.price;
+    const unitCost = isPrevOnly ? 0 : prod.cost;
+    const total = Math.max(0, round2(previousBalance + unitPrice * qty - discount));
+    const profit = isPrevOnly ? 0 : round2(total - unitCost * qty);
     const saleId = uid();
+    const saleProdName = isPrevOnly ? "Restante de conta (débito anterior)" : prod.name;
+    const saleCategory = isPrevOnly ? "Outros" : prod.category;
 
     db.sales.unshift({
       id: saleId,
       date: saleDateISO,
-      productId: prod.id,
-      productName: prod.name,
-      category: prod.category,
+      productId: isPrevOnly ? "__PREV_BAL__" : prod.id,
+      productName: saleProdName,
+      category: saleCategory,
       qty,
-      unitPrice: prod.price,
+      unitPrice,
       discount,
       total,
       profit,
@@ -1214,12 +1225,12 @@
         amount: Math.min(entryAmount, total),
         method: entryMethod,
         kind: "Entrada",
-        note: "Entrada na compra: " + qty + "x " + prod.name,
+        note: isPrevOnly ? "Entrada sobre restante de conta" : ("Entrada na compra: " + qty + "x " + prod.name),
         date: saleDateISO
       });
     }
 
-    prod.stock = Math.max(0, prod.stock - qty);
+    if (!isPrevOnly && prod) prod.stock = Math.max(0, prod.stock - qty);
     saveDB();
     toast(payment === "Fiado" && entryAmount > 0 ? "Venda no fiado + entrada registradas!" : "Venda registrada!");
     closeModal();
