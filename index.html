@@ -268,10 +268,11 @@
   const PAY_GROUPS = [
     "Servidor Público",
     "Servidor Público Temporário",
-    "Autônomo",
+    "Autônomo / Empreendedor",
     "Bolsa Família",
     "Profissional Liberal",
     "Aposentado / Pensionista",
+    "Estudante",
     "Outro"
   ];
 
@@ -337,7 +338,7 @@
       ],
       clients: [
         { id: "c1", name: "Carlos Eduardo Lima", phone: "(97) 99123-4567", payGroup: "Servidor Público", payDay: "05", notes: "Cliente VIP" },
-        { id: "c2", name: "Rafael Almeida", phone: "(97) 99234-5678", payGroup: "Autônomo", payDay: "15", notes: "" }
+        { id: "c2", name: "Rafael Almeida", phone: "(97) 99234-5678", payGroup: "Autônomo / Empreendedor", payDay: "15", notes: "" }
       ],
       sales: [],
       fiadoPayments: []
@@ -792,7 +793,11 @@
         date: s.date,
         type: "debit",
         title: s.qty + "x " + s.productName,
-        sub: s.dueDate ? "Venc.: " + fmtDateShort(s.dueDate) : "Compra no fiado",
+        sub: [
+          s.previousBalance > 0 ? "Restante ant.: " + fmtMoney(s.previousBalance) : "",
+          s.dueDate ? "Venc.: " + fmtDateShort(s.dueDate) : "Compra no fiado",
+          s.notes ? "Obs.: " + s.notes : ""
+        ].filter(Boolean).join(" · "),
         amount: Number(s.total) || 0
       }));
 
@@ -860,12 +865,149 @@
             }
           </div>
 
-          <div class="flex justify-end pt-4">
+          <div class="flex items-center justify-between gap-2 pt-4 flex-wrap">
+            <button type="button" class="btn btn-soft" onclick="window.EM.printClientStatement('${c.id}')">🖨 Imprimir / Salvar PDF</button>
             <button type="button" class="btn btn-ghost" onclick="window.EM.closeModal()">Fechar</button>
           </div>
         </div>
       </div>
     `);
+  }
+
+  function printClientStatement(clientId) {
+    const c = db.clients.find(x => x.id === clientId);
+    if (!c) return;
+    const bal = clientBalance(clientId);
+
+    const fiadoSales = db.sales
+      .filter(s => s.payment === "Fiado" && s.clientId === clientId)
+      .map(s => ({
+        date: s.date,
+        type: "debit",
+        title: s.qty + "x " + s.productName,
+        sub: [
+          s.previousBalance > 0 ? "Restante ant.: " + fmtMoney(s.previousBalance) : "",
+          s.dueDate ? "Venc.: " + fmtDateShort(s.dueDate) : "Compra no fiado",
+          s.notes ? "Obs.: " + s.notes : ""
+        ].filter(Boolean).join(" · "),
+        amount: Number(s.total) || 0
+      }));
+
+    const payments = db.fiadoPayments
+      .filter(p => p.clientId === clientId)
+      .map(p => ({
+        date: p.date,
+        type: "credit",
+        title: (p.kind || "Pagamento") + " (" + (p.method || "PIX") + ")",
+        sub: p.note || "Abatimento na conta",
+        amount: Number(p.amount) || 0
+      }));
+
+    const totalDebit = round2(fiadoSales.reduce((a, x) => a + x.amount, 0));
+    const totalCredit = round2(payments.reduce((a, x) => a + x.amount, 0));
+    const events = fiadoSales.concat(payments).sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    const rowsHtml = events.length === 0
+      ? `<tr><td colspan="3" style="text-align:center;padding:18px;color:#666;">Nenhuma movimentação registrada.</td></tr>`
+      : events.map(ev => `
+          <tr>
+            <td style="white-space:nowrap;font-size:12px;">${fmtDateTime(ev.date)}</td>
+            <td>
+              <div style="font-weight:700;font-size:12.5px;">${esc(ev.title)}</div>
+              <div style="font-size:11px;color:#555;">${esc(ev.sub)}</div>
+            </td>
+            <td style="text-align:right;font-weight:700;font-size:12.5px;white-space:nowrap;color:${ev.type === "credit" ? "#0aac23" : "#dc3c3d"};">
+              ${ev.type === "credit" ? "− " : "+ "}${fmtMoney(ev.amount)}
+            </td>
+          </tr>
+        `).join("");
+
+    const win = window.open("", "_blank", "width=820,height=900");
+    if (!win) {
+      alert("Permita pop-ups no navegador para gerar o PDF / imprimir o extrato.");
+      return;
+    }
+    win.document.write(`<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Extrato — ${esc(c.name)}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color: #181a1f; margin: 28px; background: #fff; }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #181a1f; padding-bottom: 12px; margin-bottom: 18px; }
+  .brand { font-size: 20px; font-weight: 800; color: #181a1f; margin: 0; }
+  .meta { font-size: 12px; color: #555; margin-top: 4px; }
+  .summary { display: flex; gap: 12px; margin-bottom: 18px; }
+  .box { flex: 1; border: 1px solid #ddd; border-radius: 8px; padding: 10px 14px; background: #fafafa; }
+  .box-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #555; }
+  .box-val { font-size: 18px; font-weight: 800; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; color: #444; background: #f3f4f6; padding: 8px 10px; border-bottom: 1px solid #ccc; }
+  td { padding: 9px 10px; border-bottom: 1px solid #e5e7eb; vertical-align: middle; }
+  .footer { margin-top: 32px; display: flex; justify-content: space-between; gap: 24px; font-size: 11px; color: #555; }
+  .sig { flex: 1; border-top: 1px solid #999; padding-top: 6px; text-align: center; }
+  @media print { body { margin: 14px; } }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div>
+      <div class="brand">Elite Masculina</div>
+      <div class="meta">Comprovante / Extrato de Conta do Cliente</div>
+    </div>
+    <div style="text-align:right;font-size:12px;color:#555;">
+      Emitido em:<br><strong>${fmtDateTime(new Date().toISOString())}</strong>
+    </div>
+  </div>
+
+  <div style="margin-bottom:14px;font-size:13px;">
+    <strong>Cliente:</strong> ${esc(c.name)}<br>
+    ${c.payGroup ? `<strong>Grupo:</strong> ${esc(c.payGroup)} &nbsp; ` : ""}
+    ${c.payDay ? `<strong>Dia previsto:</strong> ${esc(c.payDay)} &nbsp; ` : ""}
+    ${c.phone ? `<strong>Telefone:</strong> ${esc(c.phone)}` : ""}
+  </div>
+
+  <div class="summary">
+    <div class="box">
+      <div class="box-lbl">Total em Compras (Fiado)</div>
+      <div class="box-val">${fmtMoney(totalDebit)}</div>
+    </div>
+    <div class="box">
+      <div class="box-lbl">Total Pago / "A ver"</div>
+      <div class="box-val" style="color:#0aac23;">${fmtMoney(totalCredit)}</div>
+    </div>
+    <div class="box">
+      <div class="box-lbl">Saldo em Aberto</div>
+      <div class="box-val" style="color:${bal > 0 ? "#dc3c3d" : "#0aac23"};">${fmtMoney(bal)}</div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Data</th>
+        <th>Movimentação</th>
+        <th style="text-align:right;">Valor</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+
+  <div class="footer">
+    <div class="sig">Assinatura da Loja (Elite Masculina)</div>
+    <div class="sig">Assinatura do Cliente (${esc(c.name)})</div>
+  </div>
+
+  <script>
+    window.onload = function() {
+      setTimeout(function() { window.print(); }, 200);
+    };
+  </script>
+</body>
+</html>`);
+    win.document.close();
   }
 
   /* ===================== Sales ===================== */
@@ -889,7 +1031,11 @@
                 ${db.products.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" })).map(p => `<option value="${p.id}" data-price="${p.price}" data-stock="${p.stock}">${esc(p.name)} (${fmtMoney(p.price)} · est: ${p.stock})</option>`).join("")}
               </select>
             </div>
-            <div class="grid grid-cols-3 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label class="lbl">Restante anterior (R$)</label>
+                <input class="input" name="previousBalance" id="salePrevBalInp" type="number" step="0.01" min="0" value="0" placeholder="0,00" oninput="window.EM.updateSalePreview()">
+              </div>
               <div>
                 <label class="lbl">Data da compra *</label>
                 <input class="input" name="saleDate" type="date" required value="${todayISO()}">
@@ -945,6 +1091,11 @@
               </div>
             </div>
 
+            <div>
+              <label class="lbl">Observações (ex: dono do produto, detalhes)</label>
+              <textarea class="input" name="notes" rows="2" placeholder="Ex: produto pertence a [nome do dono]..."></textarea>
+            </div>
+
             <div class="p-3 rounded-xl flex items-center justify-between" style="background:var(--surface-2)">
               <span class="text-sm font-semibold" style="color:var(--ink-2)">Total da venda</span>
               <span id="saleTotalPreview" class="text-xl font-bold tabular">${fmtMoney(db.products[0].price)}</span>
@@ -978,9 +1129,11 @@
     const sel = document.getElementById("saleProdSel");
     const qty = Math.max(1, parseInt(document.getElementById("saleQtyInp").value, 10) || 1);
     const disc = round2(document.getElementById("saleDiscInp").value);
+    const prevBalEl = document.getElementById("salePrevBalInp");
+    const prevBal = prevBalEl ? Math.max(0, round2(prevBalEl.value)) : 0;
     const opt = sel.options[sel.selectedIndex];
     const price = Number(opt ? opt.getAttribute("data-price") : 0);
-    const total = Math.max(0, round2(price * qty - disc));
+    const total = Math.max(0, round2(prevBal + price * qty - disc));
     const el = document.getElementById("saleTotalPreview");
     if (el) el.textContent = fmtMoney(total);
 
@@ -1010,6 +1163,8 @@
     if (!prod) return;
     const qty = Math.max(1, parseInt(f.get("qty"), 10) || 1);
     const discount = round2(f.get("discount"));
+    const previousBalance = Math.max(0, round2(f.get("previousBalance")));
+    const notes = (f.get("notes") || "").trim();
     const payment = f.get("payment");
     const clientId = f.get("clientId") || "";
     const dueDate = f.get("dueDate") || "";
@@ -1028,7 +1183,7 @@
       if (!confirm("Estoque atual (" + prod.stock + ") é menor que a quantidade (" + qty + "). Registrar mesmo assim?")) return;
     }
 
-    const total = Math.max(0, round2(prod.price * qty - discount));
+    const total = Math.max(0, round2(previousBalance + prod.price * qty - discount));
     const profit = round2(total - prod.cost * qty);
     const saleId = uid();
 
@@ -1046,7 +1201,9 @@
       payment,
       clientId,
       dueDate: payment === "Fiado" ? dueDate : "",
-      entryAmount: payment === "Fiado" ? Math.min(entryAmount, total) : 0
+      entryAmount: payment === "Fiado" ? Math.min(entryAmount, total) : 0,
+      previousBalance,
+      notes
     });
 
     if (payment === "Fiado" && entryAmount > 0) {
@@ -1442,7 +1599,9 @@
                         <td class="whitespace-nowrap">${fmtDateTime(s.date)}</td>
                         <td>
                           <div class="font-semibold">${esc(s.productName)}</div>
+                          ${s.previousBalance > 0 ? `<div class="text-[11px]" style="color:var(--serious)">Restante anterior: ${fmtMoney(s.previousBalance)}</div>` : ""}
                           ${subInfo ? `<div class="text-[11px]" style="color:var(--ink-2)">${esc(subInfo)}</div>` : ""}
+                          ${s.notes ? `<div class="text-[11px] italic" style="color:var(--ink-2)">Obs.: ${esc(s.notes)}</div>` : ""}
                         </td>
                         <td>${cl ? esc(cl.name) : "—"}</td>
                         <td><span class="badge" style="background:var(--surface-2)">${esc(s.payment)}</span></td>
@@ -1643,6 +1802,7 @@
     openFiadoPayModal,
     saveFiadoPayment,
     openClientStatementModal,
+    printClientStatement,
     openSaleModal,
     filterSaleProducts,
     updateSalePreview,
