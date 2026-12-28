@@ -16,7 +16,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
 <style>
   /* ============ Design tokens ============ */
   :root {
@@ -1288,9 +1287,7 @@
               <h3 class="text-lg font-semibold">Vendas por Categoria</h3>
               <button class="btn btn-primary" onclick="window.EM.openSaleModal()">+ Nova Venda</button>
             </div>
-            <div style="height:260px;position:relative">
-              <canvas id="catChart"></canvas>
-            </div>
+            <div id="catChartContainer" class="space-y-3 py-1"></div>
           </div>
           <div class="card p-5">
             <h3 class="text-lg font-semibold mb-3">Alertas de Estoque</h3>
@@ -1701,41 +1698,48 @@
     `;
   }
 
-  /* ===================== Chart ===================== */
+  /* ===================== Chart (HTML/CSS puro - funciona offline) ===================== */
   function renderChart() {
-    const canvas = document.getElementById("catChart");
-    if (!canvas || typeof Chart === "undefined") return;
-    if (chartInstance) {
-      chartInstance.destroy();
-      chartInstance = null;
-    }
-    const labels = CATEGORIES.map(c => c.id);
-    const values = CATEGORIES.map(c => round2(db.sales.filter(s => s.category === c.id).reduce((a, s) => a + (Number(s.total) || 0), 0)));
-    const colors = CATEGORIES.map(c => c.color);
-    const textColor = getComputedStyle(document.documentElement).getPropertyValue("--ink-2").trim() || "#6e6476";
-    const gridColor = getComputedStyle(document.documentElement).getPropertyValue("--grid").trim() || "#e7e2e5";
+    const container = document.getElementById("catChartContainer");
+    if (!container) return;
 
-    chartInstance = new Chart(canvas.getContext("2d"), {
-      type: "bar",
-      data: {
-        labels,
-        datasets: [{
-          label: "Vendas (R$)",
-          data: values,
-          backgroundColor: colors,
-          borderRadius: 8
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          x: { grid: { display: false }, ticks: { color: textColor, font: { weight: "600" } } },
-          y: { grid: { color: gridColor }, ticks: { color: textColor, callback: v => "R$ " + v } }
-        }
-      }
+    const items = CATEGORIES.map(c => {
+      const catSales = db.sales.filter(s => s.category === c.id);
+      const total = round2(catSales.reduce((a, s) => a + (Number(s.total) || 0), 0));
+      const qty = catSales.reduce((a, s) => a + (Number(s.qty) || 0), 0);
+      return { id: c.id, color: c.color, total, qty };
     });
+
+    const grandTotal = round2(items.reduce((a, x) => a + x.total, 0));
+    const maxVal = Math.max(...items.map(x => x.total), 0);
+
+    if (grandTotal <= 0) {
+      container.innerHTML = `<p class="text-sm py-8 text-center" style="color:var(--ink-2)">Nenhuma venda registrada ainda para exibir no gráfico.</p>`;
+      return;
+    }
+
+    container.innerHTML = items.map(item => {
+      const pctOfTotal = grandTotal > 0 ? Math.round((item.total / grandTotal) * 100) : 0;
+      const barWidth = maxVal > 0 ? Math.max(item.total > 0 ? 4 : 0, Math.round((item.total / maxVal) * 100)) : 0;
+      return `
+        <div>
+          <div class="flex items-center justify-between text-xs mb-1 gap-2">
+            <div class="flex items-center gap-2 font-semibold truncate">
+              <span style="width:10px;height:10px;border-radius:999px;background:${item.color};flex:none"></span>
+              <span class="truncate">${esc(item.id)}</span>
+              <span style="color:var(--ink-2);font-weight:500">(${item.qty} ${item.qty === 1 ? "item" : "itens"})</span>
+            </div>
+            <div class="flex items-center gap-2 whitespace-nowrap tabular">
+              <span class="font-bold">${fmtMoney(item.total)}</span>
+              <span style="color:var(--ink-2);width:34px;text-align:right">${pctOfTotal}%</span>
+            </div>
+          </div>
+          <div style="width:100%;height:14px;background:var(--surface-2);border-radius:999px;overflow:hidden">
+            <div style="width:${barWidth}%;height:100%;background:${item.color};border-radius:999px;transition:width .35s ease"></div>
+          </div>
+        </div>
+      `;
+    }).join("");
   }
 
   /* ===================== Main Render ===================== */
