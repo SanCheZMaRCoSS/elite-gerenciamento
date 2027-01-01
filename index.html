@@ -29,7 +29,7 @@
     --border-strong: rgba(20,22,26,0.20);
 
     --accent:        #181a1f;
-    --accent-ink:    #111317;
+    --accent-ink:    #ffffff;
     --accent-soft:   #e2e5ec;
     --accent-soft-ink: #181a1f;
 
@@ -116,7 +116,7 @@
     text-wrap: balance;
   }
   .tabular { font-variant-numeric: tabular-nums; }
-  ::selection { background: var(--accent-soft); color: var(--accent-ink); }
+  ::selection { background: var(--accent-soft); color: var(--ink); }
 
   .card {
     background: var(--surface);
@@ -159,8 +159,7 @@
     white-space: nowrap;
   }
   .btn:active { transform: translateY(1px); }
-  .btn-primary { background: var(--accent); color: #111317; }
-  :root:not([data-theme="dark"]) .btn-primary { color: #fff; }
+  .btn-primary { background: var(--accent); color: var(--accent-ink); }
   .btn-primary:hover { filter: brightness(1.07); }
   .btn-ghost { background: transparent; color: var(--ink); border-color: var(--border-strong); }
   .btn-ghost:hover { background: var(--surface-2); }
@@ -182,8 +181,7 @@
     display: inline-flex; align-items: center; gap: 7px; border: none; background: transparent;
   }
   .tab:hover { background: var(--surface-2); color: var(--ink); }
-  .tab[aria-current="page"] { background: var(--accent); color: #111317; }
-  :root:not([data-theme="dark"]) .tab[aria-current="page"] { color: #fff; }
+  .tab[aria-current="page"] { background: var(--accent); color: var(--accent-ink); }
 
   .badge {
     display: inline-flex; align-items: center; gap: 5px;
@@ -373,6 +371,7 @@
   let searchSale = "";
   let filterPayGroup = "";
   let selectedMonth = currentMonthISO();
+  let statementMonth = currentMonthISO();
 
   function saveDB() {
     db.updatedAt = new Date().toISOString();
@@ -704,53 +703,60 @@
     render();
   }
 
-  function openFiadoPayModal(clientId) {
+  function openFiadoPayModal(clientId, paymentId) {
     const c = db.clients.find(x => x.id === clientId);
     if (!c) return;
+    const editing = paymentId ? db.fiadoPayments.find(x => x.id === paymentId && x.clientId === clientId) : null;
+    if (paymentId && !editing) return;
     const bal = clientBalance(clientId);
+    const maxAmount = round2(bal + (editing ? (Number(editing.amount) || 0) : 0));
     openModal(`
       <div class="modal-backdrop" onclick="if(event.target===this) window.EM.closeModal()">
         <div class="modal-card p-5 fade-in">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="text-xl font-semibold">Receber Pagamento / "A Ver"</h2>
+            <h2 class="text-xl font-semibold">${editing ? "Editar Pagamento / \"A Ver\"" : "Receber Pagamento / \"A Ver\""}</h2>
             <button class="icon-btn" onclick="window.EM.closeModal()">✕</button>
           </div>
-          <p class="text-sm mb-3" style="color:var(--ink-2)">Cliente: <strong>${esc(c.name)}</strong> · Saldo em aberto: <strong style="color:var(--critical)">${fmtMoney(bal)}</strong></p>
-          <form onsubmit="window.EM.saveFiadoPayment(event, '${c.id}')" class="space-y-3">
+          <p class="text-sm mb-3" style="color:var(--ink-2)">Cliente: <strong>${esc(c.name)}</strong> · Saldo em aberto: <strong style="color:var(--critical)">${fmtMoney(bal)}</strong>${editing ? " · Valor atual do lançamento: <strong>" + fmtMoney(editing.amount) + "</strong>" : ""}</p>
+          <form onsubmit="window.EM.saveFiadoPayment(event, '${c.id}', '${editing ? editing.id : ""}')" class="space-y-3">
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="lbl">Valor recebido (R$) *</label>
-                <input class="input" name="amount" type="number" step="0.01" min="0.01" max="${bal}" required value="${bal.toFixed(2)}">
+                <input class="input" name="amount" type="number" step="0.01" min="0.01" max="${maxAmount}" required value="${(editing ? Number(editing.amount) || 0 : bal).toFixed(2)}">
               </div>
               <div>
                 <label class="lbl">Data do pagamento *</label>
-                <input class="input" name="payDate" type="date" required value="${todayISO()}">
+                <input class="input" name="payDate" type="date" required value="${editing ? String(editing.date || "").slice(0, 10) : todayISO()}">
               </div>
             </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="lbl">Forma de pagamento</label>
                 <select class="input" name="method">
-                  <option value="PIX">PIX</option>
-                  <option value="Dinheiro">Dinheiro</option>
-                  <option value="Cartão">Cartão</option>
+                  <option value="PIX" ${editing && editing.method === "PIX" ? "selected" : ""}>PIX</option>
+                  <option value="Dinheiro" ${editing && editing.method === "Dinheiro" ? "selected" : ""}>Dinheiro</option>
+                  <option value="Cartão" ${editing && editing.method === "Cartão" ? "selected" : ""}>Cartão</option>
                 </select>
               </div>
               <div>
                 <label class="lbl">Tipo / Referência</label>
                 <select class="input" name="kind">
-                  <option value="Pagamento">Pagamento total / Quitação</option>
-                  <option value="A ver">A ver (pagamento parcial)</option>
+                  <option value="Pagamento" ${editing && editing.kind === "Pagamento" ? "selected" : ""}>Pagamento total / Quitação</option>
+                  <option value="A ver" ${editing && editing.kind === "A ver" ? "selected" : ""}>A ver (pagamento parcial)</option>
+                  ${editing && editing.kind === "Entrada" ? `<option value="Entrada" selected>Entrada na compra</option>` : ""}
                 </select>
               </div>
             </div>
             <div>
               <label class="lbl">Observação (opcional)</label>
-              <input class="input" name="note" placeholder="Ex: pago referente ao mês de dezembro">
+              <input class="input" name="note" placeholder="Ex: pago referente ao mês de dezembro" value="${esc(editing ? editing.note || "" : "")}">
             </div>
-            <div class="flex justify-end gap-2 pt-3">
-              <button type="button" class="btn btn-ghost" onclick="window.EM.closeModal()">Cancelar</button>
-              <button type="submit" class="btn btn-primary">Confirmar Recebimento</button>
+            <div class="flex justify-between gap-2 pt-3 flex-wrap">
+              ${editing ? `<button type="button" class="btn btn-danger" onclick="window.EM.deleteFiadoPayment('${c.id}', '${editing.id}')">Excluir lançamento</button>` : "<span></span>"}
+              <div class="flex gap-2">
+                <button type="button" class="btn btn-ghost" onclick="${editing ? `window.EM.openClientStatementModal('${c.id}')` : "window.EM.closeModal()"}">Cancelar</button>
+                <button type="submit" class="btn btn-primary">${editing ? "Salvar correção" : "Confirmar Recebimento"}</button>
+              </div>
             </div>
           </form>
         </div>
@@ -758,14 +764,28 @@
     `);
   }
 
-  function saveFiadoPayment(e, clientId) {
+  function saveFiadoPayment(e, clientId, paymentId) {
     e.preventDefault();
     const f = new FormData(e.target);
     const amount = round2(f.get("amount"));
     if (amount <= 0) return;
     const rawDate = f.get("payDate") || todayISO();
-    const nowTime = new Date().toTimeString().slice(0, 8);
-    const payDateISO = new Date(rawDate + "T" + nowTime).toISOString();
+    const existing = paymentId ? db.fiadoPayments.find(x => x.id === paymentId && x.clientId === clientId) : null;
+    if (paymentId && !existing) return;
+    const timePart = existing && String(existing.date || "").length > 10 ? String(existing.date).slice(11, 19) : new Date().toTimeString().slice(0, 8);
+    const payDateISO = new Date(rawDate + "T" + timePart).toISOString();
+
+    if (existing) {
+      existing.amount = amount;
+      existing.method = f.get("method");
+      existing.kind = f.get("kind") || "A ver";
+      existing.note = (f.get("note") || "").trim();
+      existing.date = payDateISO;
+      saveDB();
+      toast("Lançamento corrigido!");
+      openClientStatementModal(clientId);
+      return;
+    }
 
     db.fiadoPayments.unshift({
       id: uid(),
@@ -779,6 +799,16 @@
     saveDB();
     toast("Pagamento registrado!");
     closeModal();
+  }
+
+  function deleteFiadoPayment(clientId, paymentId) {
+    const payment = db.fiadoPayments.find(x => x.id === paymentId && x.clientId === clientId);
+    if (!payment) return;
+    if (!confirm("Excluir este lançamento de " + fmtMoney(payment.amount) + "? O saldo do cliente será recalculado.")) return;
+    db.fiadoPayments = db.fiadoPayments.filter(x => x.id !== paymentId);
+    saveDB();
+    toast("Lançamento excluído.");
+    openClientStatementModal(clientId);
   }
 
   function openClientStatementModal(clientId) {
@@ -803,6 +833,7 @@
     const payments = db.fiadoPayments
       .filter(p => p.clientId === clientId)
       .map(p => ({
+        id: p.id,
         date: p.date,
         type: "credit",
         title: (p.kind || "Pagamento") + " (" + (p.method || "PIX") + ")",
@@ -844,6 +875,7 @@
                       <th>Data</th>
                       <th>Movimentação</th>
                       <th style="text-align:right">Valor</th>
+                      <th style="text-align:right">Ação</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -857,6 +889,9 @@
                         <td style="text-align:right" class="tabular font-bold text-xs" style="color:${ev.type === "credit" ? "var(--good)" : "var(--critical)"}">
                           ${ev.type === "credit" ? "− " : "+ "}${fmtMoney(ev.amount)}
                         </td>
+                        <td style="text-align:right">
+                          ${ev.type === "credit" ? `<button type="button" class="btn btn-ghost" style="padding:4px 9px;font-size:11.5px" onclick="window.EM.openFiadoPayModal('${c.id}', '${ev.id}')">Editar</button>` : ""}
+                        </td>
                       </tr>
                     `).join("")}
                   </tbody>
@@ -864,8 +899,13 @@
             }
           </div>
 
-          <div class="flex items-center justify-between gap-2 pt-4 flex-wrap">
-            <button type="button" class="btn btn-soft" onclick="window.EM.printClientStatement('${c.id}')">🖨 Imprimir / Salvar PDF</button>
+          <div class="flex items-end justify-between gap-2 pt-4 flex-wrap">
+            <div>
+              <label class="lbl">Mês do extrato</label>
+              <input type="month" class="input" style="max-width:180px" value="${esc(statementMonth)}" onchange="window.EM.setStatementMonth(this.value)">
+            </div>
+            <button type="button" class="btn btn-primary" onclick="window.EM.printMonthlyStatements('${c.id}')">🧾 Extrato mensal em PDF</button>
+            <button type="button" class="btn btn-soft" onclick="window.EM.printClientStatement('${c.id}')">Histórico completo</button>
             <button type="button" class="btn btn-ghost" onclick="window.EM.closeModal()">Fechar</button>
           </div>
         </div>
@@ -1006,6 +1046,169 @@
   <\/script>
 </body>
 </html>`);
+    win.document.close();
+  }
+
+
+  /* ===================== Extrato mensal do fiado ===================== */
+  function localTodayISO() {
+    const d = new Date();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return d.getFullYear() + "-" + mm + "-" + dd;
+  }
+  function monthBounds(ym) {
+    const parts = String(ym || currentMonthISO()).split("-");
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    const lastDay = new Date(y, m, 0).getDate();
+    return {
+      ym: y + "-" + String(m).padStart(2, "0"),
+      start: y + "-" + String(m).padStart(2, "0") + "-01",
+      end: y + "-" + String(m).padStart(2, "0") + "-" + String(lastDay).padStart(2, "0"),
+      lastDay: lastDay
+    };
+  }
+  function eventDateKey(v) { return String(v || "").slice(0, 10); }
+  function clientFiadoEvents(clientId) {
+    const debits = db.sales
+      .filter(s => s.payment === "Fiado" && s.clientId === clientId)
+      .map(s => ({
+        date: s.date,
+        type: "debit",
+        title: s.qty + "x " + s.productName,
+        sub: [
+          s.previousBalance > 0 ? "Inclui restante anterior: " + fmtMoney(s.previousBalance) : "",
+          s.dueDate ? "Venc.: " + fmtDateShort(s.dueDate) : "Compra no fiado",
+          s.notes ? "Obs.: " + s.notes : ""
+        ].filter(Boolean).join(" · "),
+        amount: Number(s.total) || 0
+      }));
+    const credits = db.fiadoPayments
+      .filter(p => p.clientId === clientId)
+      .map(p => ({
+        date: p.date,
+        type: "credit",
+        title: (p.kind || "Pagamento") + " (" + (p.method || "PIX") + ")",
+        sub: p.note || "Abatimento na conta",
+        amount: Number(p.amount) || 0
+      }));
+    return debits.concat(credits).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }
+  function clientMonthlyStatement(clientId, ym) {
+    const b = monthBounds(ym);
+    const all = clientFiadoEvents(clientId);
+    const before = all.filter(ev => eventDateKey(ev.date) < b.start);
+    const events = all.filter(ev => {
+      const d = eventDateKey(ev.date);
+      return d >= b.start && d <= b.end;
+    });
+    const opening = round2(before.reduce((acc, ev) => acc + (ev.type === "debit" ? ev.amount : -ev.amount), 0));
+    const debitTotal = round2(events.filter(ev => ev.type === "debit").reduce((a, ev) => a + ev.amount, 0));
+    const creditTotal = round2(events.filter(ev => ev.type === "credit").reduce((a, ev) => a + ev.amount, 0));
+    const closing = round2(opening + debitTotal - creditTotal);
+    let running = opening;
+    const rows = events.map(ev => {
+      running = round2(running + (ev.type === "debit" ? ev.amount : -ev.amount));
+      return Object.assign({}, ev, { runningBalance: running });
+    });
+    return { bounds: b, opening, debitTotal, creditTotal, closing, due: Math.max(0, closing), events: rows };
+  }
+  function monthlyStatementSection(c, ym) {
+    const st = clientMonthlyStatement(c.id, ym);
+    const b = st.bounds;
+    const rowsHtml = st.events.length === 0
+      ? `<tr><td colspan="4" style="text-align:center;padding:18px;color:#666;">Nenhuma compra ou pagamento no fiado neste mês.</td></tr>`
+      : st.events.map(ev => `
+          <tr>
+            <td style="white-space:nowrap;font-size:12px;">${fmtDateShort(eventDateKey(ev.date))}</td>
+            <td>
+              <div style="font-weight:700;font-size:12.5px;">${esc(ev.title)}</div>
+              <div style="font-size:11px;color:#555;">${esc(ev.sub)}</div>
+            </td>
+            <td style="text-align:right;font-weight:700;font-size:12.5px;white-space:nowrap;color:${ev.type === "credit" ? "#0a7a1e" : "#c62828"};">
+              ${ev.type === "credit" ? "− " : "+ "}${fmtMoney(ev.amount)}
+            </td>
+            <td style="text-align:right;font-size:12.5px;white-space:nowrap;">${fmtMoney(Math.max(0, ev.runningBalance))}</td>
+          </tr>`).join("");
+    return `
+      <section class="statement">
+        <div class="head">
+          <div>
+            <div class="brand">Elite Masculina</div>
+            <div class="meta">Extrato mensal da conta no fiado</div>
+          </div>
+          <div style="text-align:right;font-size:12px;color:#555;">
+            Referência:<br><strong>${esc(fmtMonthLabel(b.ym))}</strong><br>
+            Fechamento: <strong>${fmtDateShort(b.end)}</strong>
+          </div>
+        </div>
+        <div style="margin-bottom:14px;font-size:13px;line-height:1.55;">
+          <strong>Cliente:</strong> ${esc(c.name)}<br>
+          ${c.payGroup ? `<strong>Grupo:</strong> ${esc(c.payGroup)} &nbsp; ` : ""}
+          ${c.payDay ? `<strong>Dia previsto de pagamento:</strong> ${esc(c.payDay)} &nbsp; ` : ""}
+          ${c.phone ? `<strong>Telefone:</strong> ${esc(c.phone)}` : ""}
+        </div>
+        <div class="summary">
+          <div class="box"><div class="box-lbl">Saldo anterior</div><div class="box-val">${fmtMoney(Math.max(0, st.opening))}</div></div>
+          <div class="box"><div class="box-lbl">Compras no mês</div><div class="box-val" style="color:#c62828;">${fmtMoney(st.debitTotal)}</div></div>
+          <div class="box"><div class="box-lbl">Pagamentos no mês</div><div class="box-val" style="color:#0a7a1e;">${fmtMoney(st.creditTotal)}</div></div>
+          <div class="box"><div class="box-lbl">Saldo no fechamento</div><div class="box-val" style="color:${st.due > 0 ? "#c62828" : "#0a7a1e"};">${fmtMoney(st.due)}</div></div>
+        </div>
+        <table>
+          <thead><tr><th>Data</th><th>Movimentação</th><th style="text-align:right;">Valor</th><th style="text-align:right;">Saldo</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <p class="note">Período do extrato: ${fmtDateShort(b.start)} a ${fmtDateShort(b.end)}. O saldo de fechamento corresponde ao valor em aberto na conta nesta data.</p>
+        <div class="footer">
+          <div class="sig">Assinatura da loja (Elite Masculina)</div>
+          <div class="sig">Assinatura do cliente (${esc(c.name)})</div>
+        </div>
+      </section>`;
+  }
+  function printMonthlyStatements(clientId) {
+    const ym = statementMonth || currentMonthISO();
+    const clients = (clientId ? db.clients.filter(c => c.id === clientId) : db.clients.slice())
+      .sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" }))
+      .filter(c => {
+        if (clientId) return true;
+        const st = clientMonthlyStatement(c.id, ym);
+        return st.opening !== 0 || st.events.length > 0 || st.due > 0;
+      });
+    if (clients.length === 0) {
+      alert("Nenhum cliente com saldo ou movimentação no fiado em " + fmtMonthLabel(ym) + ".");
+      return;
+    }
+    const win = window.open("", "_blank", "width=860,height=920");
+    if (!win) {
+      alert("Permita pop-ups no navegador para gerar o PDF dos extratos mensais.");
+      return;
+    }
+    win.document.write(`<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8">
+<title>Extratos mensais do fiado — ${esc(fmtMonthLabel(ym))}</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; color:#181a1f; margin:28px; background:#fff; }
+  .statement { page-break-after: always; }
+  .statement:last-child { page-break-after: auto; }
+  .head { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #181a1f; padding-bottom:12px; margin-bottom:18px; }
+  .brand { font-size:21px; font-weight:800; }
+  .meta { font-size:12px; color:#555; margin-top:4px; }
+  .summary { display:flex; gap:10px; margin-bottom:18px; }
+  .box { flex:1; border:1px solid #ddd; border-radius:8px; padding:10px 12px; background:#fafafa; }
+  .box-lbl { font-size:10.5px; font-weight:700; text-transform:uppercase; color:#555; }
+  .box-val { font-size:17px; font-weight:800; margin-top:4px; white-space:nowrap; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th { text-align:left; font-size:11px; text-transform:uppercase; color:#444; background:#f3f4f6; padding:8px 10px; border-bottom:1px solid #ccc; }
+  td { padding:9px 10px; border-bottom:1px solid #e5e7eb; vertical-align:middle; }
+  .note { font-size:11.5px; color:#555; margin-top:14px; }
+  .footer { margin-top:36px; display:flex; justify-content:space-between; gap:24px; font-size:11px; color:#555; }
+  .sig { flex:1; border-top:1px solid #999; padding-top:6px; text-align:center; }
+  @media print { body { margin:14px; } }
+</style></head><body>
+${clients.map(c => monthlyStatementSection(c, ym)).join("")}
+<script>window.onload=function(){setTimeout(function(){window.print();},250);};</` + `script>
+</body></html>`);
     win.document.close();
   }
 
@@ -1638,8 +1841,29 @@
       return true;
     }).sort((a, b) => (a.name || "").localeCompare(b.name || "", "pt-BR", { sensitivity: "base" }));
 
+    const stmtBounds = monthBounds(statementMonth);
+    const isClosingDay = localTodayISO() === stmtBounds.end;
     return `
       <div class="space-y-4 fade-in">
+        <div class="card p-4">
+          <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <div class="font-semibold">Fechamento mensal do fiado</div>
+              <p class="text-xs mt-1" style="color:var(--ink-2)">
+                Extratos de ${esc(fmtMonthLabel(statementMonth))}, com fechamento em ${fmtDateShort(stmtBounds.end)}.
+                ${isClosingDay ? "<strong>Hoje é o dia do fechamento.</strong>" : ""}
+              </p>
+            </div>
+            <div class="flex flex-wrap items-end gap-2">
+              <div>
+                <label class="lbl">Mês de referência</label>
+                <input type="month" class="input" style="max-width:180px" value="${esc(statementMonth)}" onchange="window.EM.setStatementMonth(this.value)">
+              </div>
+              <button class="btn btn-primary" onclick="window.EM.printMonthlyStatements()">🧾 Gerar extratos do mês em PDF</button>
+            </div>
+          </div>
+          <p class="text-[11px] mt-2" style="color:var(--ink-2)">Gera um PDF com uma página por cliente que tenha saldo anterior, movimentação no mês ou saldo em aberto. Na janela de impressão, escolha “Salvar como PDF”.</p>
+        </div>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2 flex-1">
             <input id="searchClientInput" class="input" style="max-width:250px" placeholder="Buscar cliente..." value="${esc(searchClient)}" oninput="window.EM.setSearchClient(this.value)">
@@ -1816,8 +2040,11 @@
     deleteClient,
     openFiadoPayModal,
     saveFiadoPayment,
+    deleteFiadoPayment,
     openClientStatementModal,
     printClientStatement,
+    printMonthlyStatements,
+    setStatementMonth(m) { statementMonth = m || currentMonthISO(); render(); },
     openSaleModal,
     filterSaleProducts,
     updateSalePreview,
